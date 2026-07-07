@@ -5,16 +5,18 @@ class CategorySerializer(serializers.ModelSerializer):
     class Meta:
         model = Category
         fields = 'id name'
+
 class CategoryListSerializer(serializers.ModelSerializer):
+    products_count = serializers.IntegerField(read_only=True)
     class Meta:
         model = Category
-        fields = 'id name'.split(',')
+        fields = 'id name products_count'.split(',')
 
 
 class ReviewSerializer(serializers.ModelSerializer):
     class Meta:
         model = Review
-        fields = 'id text product'
+        fields = ('id', )
 
 class ReviewListSerializer(serializers.ModelSerializer):
     class Meta:
@@ -22,11 +24,12 @@ class ReviewListSerializer(serializers.ModelSerializer):
         fields = 'id product'.split(',')
 
 
-class ProductSerializer(serializers.ModelSerializer):
+class ProductReviewSerializer(serializers.ModelSerializer):
     price_with_currency = serializers.SerializerMethodField()
     class Meta:
         model = Product
-        fields = ['id', 'title', 'category', 'description', 'price', 'price_with_currency']
+        fields = ('id','title','category', 'description', 'price','price_with_currency')
+    
     def get_price_with_currency(self, obj):
         return f"{obj.price} USD"  
 
@@ -34,5 +37,10 @@ class ProductListSerializer(serializers.ModelSerializer):
     class Meta:
         model = Product
         fields = 'id title category'.split(',')
-    def get_price(self, obj):
-        return f"${obj.price}"
+
+class ProductReviewsSerializer(serializers.ModelSerializer):
+    reviews = ReviewSerializer(many=True, read_only=True)
+    rating = serializers.FloatField(read_only=True)
+    class Meta:
+        model = Product
+        fields = ('id', 'title', 'reviews', 'rating') 

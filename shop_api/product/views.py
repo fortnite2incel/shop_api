@@ -2,9 +2,13 @@
 from rest_framework.decorators import api_view
 from rest_framework.response import Response
 from rest_framework import status
+from django.db.models import Count, Avg
 from .models import Category, Review, Product
-from .serializers import CategorySerializer, CategoryListSerializer, ReviewSerializer, ReviewListSerializer, ProductSerializer, ProductListSerializer
-
+from .serializers import (CategorySerializer, CategoryListSerializer, 
+ReviewSerializer, ReviewListSerializer, 
+ProductReviewSerializer, ProductListSerializer,
+ProductReviewsSerializer,
+)
 # GET /api/v1/categories/
 @api_view(['GET'])
 def category_list_api_view(request):
@@ -54,5 +58,13 @@ def product_detail_api_view(request, id):
     except Product.DoesNotExist:
         return Response(data={'error':'product not found'},
                                 status=status.HTTP_404_NOT_FOUND)
-    data = ProductSerializer(product, many=False).data
+    data = ProductReviewSerializer(product, many=False).data
     return Response(data=data)
+
+@api_view(['GET'])
+def product_review_api_view(request):
+    products = (
+        Product.objects.prefetch_related('reviews').annotate(rating=Avg('reviews__stars'))
+    )
+    serializer = ProductReviewsSerializer(products, many=True)
+    return Response(data=serializer.data)

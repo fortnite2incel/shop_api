@@ -10,7 +10,7 @@ class CategoryListSerializer(serializers.ModelSerializer):
     products_count = serializers.IntegerField(read_only=True)
     class Meta:
         model = Category
-        fields = 'id name products_count'.split(',')
+        fields = ['id', 'name', 'products_count']
 
 
 class ReviewSerializer(serializers.ModelSerializer):

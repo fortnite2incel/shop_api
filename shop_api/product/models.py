@@ -1,5 +1,4 @@
 from django.db import models
-
 # Create your models here.
 
 class Category(models.Model):
@@ -34,3 +33,4 @@ class Review(models.Model):
     
     def __str__(self):
         return f"Отзыв для {self.product.title} ({self.id})"
+

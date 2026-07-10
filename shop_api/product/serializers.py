@@ -4,7 +4,19 @@ from .models import Category, Product, Review
 class CategorySerializer(serializers.ModelSerializer):
     class Meta:
         model = Category
-        fields = 'id name'
+        fields = ['id', 'name',]
+        
+    def validate_name(self, value):
+        value = value.strip()
+        if len(value) < 2:
+            raise serializers.ValidationError("The name of the category has to contain AT LEAST 2 symbols")
+        qs = Category.objects.filter(name__iexact=value)
+        if self.instance:
+            qs = qs.exclude(id=self.instance.id)
+        if qs.exists():
+            raise serializers.ValidationError('Категория с таким названием уже существует')
+        return value
+
 
 class CategoryListSerializer(serializers.ModelSerializer):
     products_count = serializers.IntegerField(read_only=True)
@@ -23,8 +35,13 @@ class ReviewListSerializer(serializers.ModelSerializer):
         model = Review
         fields = 'id product'.split(',')
 
-
 class ProductReviewSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Review
+        fields = ['id', 'text', 'stars']
+ 
+
+class ProductSerializer(serializers.ModelSerializer):
     price_with_currency = serializers.SerializerMethodField()
     class Meta:
         model = Product
@@ -32,6 +49,18 @@ class ProductReviewSerializer(serializers.ModelSerializer):
     
     def get_price_with_currency(self, obj):
         return f"{obj.price} USD"  
+    
+    def validate_title(self, value):
+        value = value.strip()
+        if len(value) < 2:
+            raise serializers.ValidationError('Название товара должно содержать минимум 2 символа')
+        return value
+ 
+    def validate_price(self, value):
+        if value <= 0:
+            raise serializers.ValidationError('Цена должна быть больше нуля')
+        return value
+
 
 class ProductListSerializer(serializers.ModelSerializer):
     class Meta:

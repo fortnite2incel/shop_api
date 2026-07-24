@@ -1,86 +1,60 @@
-
-from django.contrib.auth import authenticate, get_user_model
+from django.contrib.auth import get_user_model
 from rest_framework import serializers
- 
+from rest_framework.exceptions import ValidationError
+
 from .models import ConfirmationCode
- 
+
 User = get_user_model()
- 
- 
-class RegisterSerializer(serializers.ModelSerializer):
-    password = serializers.CharField(write_only=True, min_length=8)
-    password_confirm = serializers.CharField(write_only=True, min_length=8)
- 
-    class Meta:
-        model = User
-        fields = ['id', 'username', 'email', 'password', 'password_confirm']
- 
-    def validate_username(self, value):
-        if User.objects.filter(username=value).exists():
-            raise serializers.ValidationError('Пользователь с таким именем уже существует')
-        return value
- 
-    def validate_email(self, value):
-        if value and User.objects.filter(email=value).exists():
-            raise serializers.ValidationError('Пользователь с таким email уже существует')
-        return value
- 
+
+
+class UserBaseSerializer(serializers.Serializer):
+    email = serializers.EmailField(help_text='Email пользователя')
+    password = serializers.CharField(
+        write_only=True,
+        style={'input_type': 'password'},
+        help_text='Пароль пользователя',
+    )
+
+
+class AuthValidateSerializer(UserBaseSerializer):
+    """Сериализатор для логина (email + password)."""
+    pass
+
+
+class RegisterValidateSerializer(UserBaseSerializer):
+    """Сериализатор для регистрации нового пользователя."""
+    phone_number = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        help_text='Номер телефона (необязателен для обычных пользователей)',
+    )
+
+    def validate_email(self, email):
+        if User.objects.filter(email=email).exists():
+            raise ValidationError('User уже существует!')
+        return email
+
+
+class ConfirmationSerializer(serializers.Serializer):
+    user_id = serializers.IntegerField(help_text='ID пользователя')
+    code = serializers.CharField(max_length=6, help_text='6-значный код подтверждения')
+
     def validate(self, attrs):
-        if attrs['password'] != attrs['password_confirm']:
-            raise serializers.ValidationError({'password_confirm': 'Пароли не совпадают'})
-        return attrs
- 
-    def create(self, validated_data):
-        validated_data.pop('password_confirm')
-        password = validated_data.pop('password')
- 
-        user = User(**validated_data)
-        user.set_password(password)
-        user.is_active = False  
-        user.save()
- 
-        ConfirmationCode.objects.create(user=user)
-        return user
- 
- 
-class LoginSerializer(serializers.Serializer):
-    username = serializers.CharField()
-    password = serializers.CharField(write_only=True)
- 
-    def validate(self, attrs):
-        user = authenticate(username=attrs['username'], password=attrs['password'])
-        if not user:
-            raise serializers.ValidationError('Неверный логин или пароль')
-        if not user.is_active:
-            raise serializers.ValidationError(
-                'Аккаунт не подтверждён. Введите код подтверждения на /api/v1/users/confirm/'
-            )
-        attrs['user'] = user
-        return attrs
- 
- 
-class ConfirmUserSerializer(serializers.Serializer):
-    username = serializers.CharField()
-    code = serializers.CharField(max_length=6, min_length=6)
- 
-    def validate(self, attrs):
+        user_id = attrs.get('user_id')
+        code = attrs.get('code')
+
         try:
-            user = User.objects.get(username=attrs['username'])
+            user = User.objects.get(id=user_id)
         except User.DoesNotExist:
-            raise serializers.ValidationError('Пользователь не найден')
- 
-        if user.is_active:
-            raise serializers.ValidationError('Пользователь уже подтверждён')
- 
+            raise ValidationError('User не существует!')
+
         try:
-            confirmation = user.confirmation_code
+            confirmation_code = ConfirmationCode.objects.get(user=user)
         except ConfirmationCode.DoesNotExist:
-            raise serializers.ValidationError('Код подтверждения не найден, запросите регистрацию заново')
- 
-        if confirmation.code != attrs['code']:
-            raise serializers.ValidationError('Неверный код подтверждения')
- 
+            raise ValidationError('Код подтверждения не найден!')
+
+        if confirmation_code.code != code:
+            raise ValidationError('Неверный код подтверждения!')
+
         attrs['user'] = user
-        attrs['confirmation'] = confirmation
         return attrs
- 

@@ -1,51 +1,52 @@
-from django.contrib.auth import get_user_model
 from rest_framework import serializers
+from django.contrib.auth.models import User
 from rest_framework.exceptions import ValidationError
-
 from .models import ConfirmationCode
+from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
+from users.models import CustomUser
 
-User = get_user_model()
+class OauthCodeSerializer(serializers.Serializer):
+    code = serializers.CharField()
+
+class CustomTokenObtainPairSerializer(TokenObtainPairSerializer):
+
+    @classmethod
+    def get_token(cls, user):
+        token = super().get_token(user)
+        token["email"] = user.email
+        token["is_active"] = user.is_active
+        return token
 
 
 class UserBaseSerializer(serializers.Serializer):
-    email = serializers.EmailField(help_text='Email пользователя')
-    password = serializers.CharField(
-        write_only=True,
-        style={'input_type': 'password'},
-        help_text='Пароль пользователя',
-    )
+    email = serializers.EmailField()
+    password = serializers.CharField()
 
 
 class AuthValidateSerializer(UserBaseSerializer):
-    """Сериализатор для логина (email + password)."""
     pass
 
 
 class RegisterValidateSerializer(UserBaseSerializer):
-    """Сериализатор для регистрации нового пользователя."""
-    phone_number = serializers.CharField(
-        required=False,
-        allow_blank=True,
-        help_text='Номер телефона (необязателен для обычных пользователей)',
-    )
-
     def validate_email(self, email):
-        if User.objects.filter(email=email).exists():
-            raise ValidationError('User уже существует!')
-        return email
+        try:
+            User.objects.get(email=email)
+        except:
+            return email
+        raise ValidationError('User уже существует!')
 
 
 class ConfirmationSerializer(serializers.Serializer):
-    user_id = serializers.IntegerField(help_text='ID пользователя')
-    code = serializers.CharField(max_length=6, help_text='6-значный код подтверждения')
+    user_id = serializers.IntegerField()
+    code = serializers.CharField(max_length=6)
 
     def validate(self, attrs):
         user_id = attrs.get('user_id')
         code = attrs.get('code')
 
         try:
-            user = User.objects.get(id=user_id)
-        except User.DoesNotExist:
+            user = CustomUser.objects.get(id=user_id)
+        except CustomUser.DoesNotExist:
             raise ValidationError('User не существует!')
 
         try:
@@ -56,5 +57,4 @@ class ConfirmationSerializer(serializers.Serializer):
         if confirmation_code.code != code:
             raise ValidationError('Неверный код подтверждения!')
 
-        attrs['user'] = user
         return attrs

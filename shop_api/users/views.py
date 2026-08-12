@@ -1,90 +1,119 @@
-import random
 
-from django.contrib.auth import authenticate, get_user_model
-from drf_yasg.utils import swagger_auto_schema
-from rest_framework import status
-from rest_framework.authtoken.models import Token
-from rest_framework.decorators import api_view
+
+# from django.contrib.auth import authenticate, get_user_model
+# from drf_yasg.utils import swagger_auto_schema
+from django.db import transaction
 from rest_framework.response import Response
+from rest_framework import status
+from django.contrib.auth import authenticate
+from rest_framework.authtoken.models import Token
+from rest_framework.generics import CreateAPIView
+# from rest_framework.decorators import api_view
+from rest_framework.response import Response
+from rest_framework.views import APIView
 
 from .models import ConfirmationCode
 from .serializers import (
     AuthValidateSerializer,
     ConfirmationSerializer,
     RegisterValidateSerializer,
+    CustomTokenObtainPairSerializer,
 )
 
-User = get_user_model()
+from .models import ConfirmationCode, CustomUser
+import random
+import string
+from rest_framework import permissions
+from rest_framework_simplejwt.views import TokenObtainPairView
+
+class CustomTokenObtainPairView(TokenObtainPairView):
+    serializer_class = CustomTokenObtainPairSerializer
 
 
-def _generate_code():
-    """6-значный случайный код подтверждения"""
-    return f"{random.randint(0, 999999):06d}"
+class AuthorizationAPIView(CreateAPIView):
+    serializer_class = AuthValidateSerializer
 
+    def post(self, request):
+        serializer = AuthValidateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
 
-@swagger_auto_schema(method='post', request_body=RegisterValidateSerializer)
-@api_view(['POST'])
-def register_api_view(request):
-    serializer = RegisterValidateSerializer(data=request.data)
-    serializer.is_valid(raise_exception=True)
+        user = authenticate(**serializer.validated_data)
 
-    email = serializer.validated_data['email']
-    password = serializer.validated_data['password']
-    phone_number = serializer.validated_data.get('phone_number', '')
+        if user:
+            if not user.is_active:
+                return Response(
+                    status=status.HTTP_401_UNAUTHORIZED,
+                    data={'error': 'User account is not activated yet!'}
+                )
 
-    user = User.objects.create_user(
-        email=email,
-        password=password,
-        phone_number=phone_number,
-    )
+            token, _ = Token.objects.get_or_create(user=user)
+            return Response(data={'key': token.key})
 
-    ConfirmationCode.objects.create(user=user, code=_generate_code())
-
-    return Response(
-        data={
-            'message': 'Регистрация прошла успешно. Код подтверждения отправлен.',
-            'user_id': user.id,
-        },
-        status=status.HTTP_201_CREATED,
-    )
-
-
-@swagger_auto_schema(method='post', request_body=AuthValidateSerializer)
-@api_view(['POST'])
-def login_api_view(request):
-    serializer = AuthValidateSerializer(data=request.data)
-    serializer.is_valid(raise_exception=True)
-
-    email = serializer.validated_data['email']
-    password = serializer.validated_data['password']
-
-    # USERNAME_FIELD у CustomUser — email, поэтому передаём его как именованный kwarg
-    user = authenticate(request, email=email, password=password)
-
-    if user is None:
         return Response(
-            data={'error': 'Неверный email/пароль, либо аккаунт ещё не подтверждён'},
-            status=status.HTTP_400_BAD_REQUEST,
+            status=status.HTTP_401_UNAUTHORIZED,
+            data={'error': 'User credentials are wrong!'}
         )
 
-    token, _ = Token.objects.get_or_create(user=user)
-    return Response(data={'token': token.key})
+
+class RegistrationAPIView(CreateAPIView):
+    serializer_class = RegisterValidateSerializer
+
+    def post(self, request, *args, **kwargs):
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        email = serializer.validated_data['email']
+        password = serializer.validated_data['password']
+
+        # Use transaction to ensure data consistency
+        with transaction.atomic():
+            user = CustomUser.objects.create_user(
+                email=email,
+                password=password,
+                is_active=False
+            )
+
+            # Create a random 6-digit code
+            code = ''.join(random.choices(string.digits, k=6))
+
+            confirmation_code = ConfirmationCode.objects.create(
+                user=user,
+                code=code
+            )
+
+            from users.tasks import send_otp_email
+            send_otp_email.delay(code, email)
+
+        return Response(
+            status=status.HTTP_201_CREATED,
+            data={
+                'user_id': user.id,
+            }
+        )
 
 
-@swagger_auto_schema(method='post', request_body=ConfirmationSerializer)
-@api_view(['POST'])
-def confirm_user_api_view(request):
-    serializer = ConfirmationSerializer(data=request.data)
-    serializer.is_valid(raise_exception=True)
+class ConfirmUserAPIView(CreateAPIView):
+    serializer_class = ConfirmationSerializer
 
-    user = serializer.validated_data['user']
+    def post(self, request):
+        serializer = ConfirmationSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
 
-    if user.is_active:
-        return Response(data={'message': 'Пользователь уже подтверждён'})
+        user_id = serializer.validated_data['user_id']
 
-    user.is_active = True
-    user.save()
+        with transaction.atomic():
+            user = CustomUser.objects.get(id=user_id)
+            user.is_active = True
+            user.save()
 
-    ConfirmationCode.objects.filter(user=user).delete()
+            token, _ = Token.objects.get_or_create(user=user)
 
-    return Response(data={'message': 'Пользователь успешно подтверждён'})
+            ConfirmationCode.objects.filter(user=user).delete()
+
+        return Response(
+            status=status.HTTP_200_OK,
+            data={
+                'message': 'User аккаунт успешно активирован',
+                'key': token.key
+            }
+        )

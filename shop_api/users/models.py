@@ -3,12 +3,17 @@ from django.contrib.auth.models import AbstractBaseUser, PermissionsMixin
 from django.db import models
 
 from users.managers import CustomUserManager
+import random
+import string
+
+
+def generate_confirmation_code():
+    return ''.join(random.choices(string.digits, k=6))
+
 
 
 class CustomUser(AbstractBaseUser, PermissionsMixin):
     email = models.EmailField(unique=True)
-    # Не обязателен на уровне БД — обязательность для суперпользователя
-    # обеспечивается в CustomUserManager.create_superuser() и в clean() ниже.
     phone_number = models.CharField(max_length=20, blank=True, null=True)
     is_staff = models.BooleanField(default=False)
     is_active = models.BooleanField(default=False)
@@ -16,7 +21,7 @@ class CustomUser(AbstractBaseUser, PermissionsMixin):
     objects = CustomUserManager()
 
     USERNAME_FIELD = "email"
-    REQUIRED_FIELDS = []
+    REQUIRED_FIELDS = ["phone_number"] 
 
     def clean(self):
         super().clean()
